@@ -1254,3 +1254,42 @@ unmatched_ignore_severity = "info"
             assert result["after"] == pytest.approx(result["before"] * 1.12, abs=0.002)
         finally:
             context.close()
+
+    def test_no_duplicate_api_requests_on_load_and_navigation(
+        self, audit_project: tuple[ButtressServer, str, Path], browser: Browser
+    ) -> None:
+        """Initial load and sidebar navigation must render each view once without duplicate API calls."""
+        _, url, _ = audit_project
+        context = browser.new_context(viewport={"width": 1440, "height": 900})
+        try:
+            page = context.new_page()
+            requests_seen: list[str] = []
+            page.on(
+                "request",
+                lambda req: requests_seen.append(req.url.removeprefix(url))
+                if "/api/v1/" in req.url
+                else None,
+            )
+
+            page.goto(f"{url}/", wait_until="networkidle")
+            page.wait_for_selector("#view-overview", state="visible")
+            page.wait_for_timeout(150)
+
+            overview_counts: dict[str, int] = {}
+            for path in requests_seen:
+                overview_counts[path] = overview_counts.get(path, 0) + 1
+            duplicates_on_load = {k: v for k, v in overview_counts.items() if v > 1}
+            assert duplicates_on_load == {}, f"Duplicate API requests on initial load: {duplicates_on_load}"
+
+            requests_seen.clear()
+            page.click('.nav-item[data-view="remediation"]')
+            page.wait_for_selector("#view-remediation", state="visible")
+            page.wait_for_timeout(150)
+
+            nav_counts: dict[str, int] = {}
+            for path in requests_seen:
+                nav_counts[path] = nav_counts.get(path, 0) + 1
+            duplicates_on_nav = {k: v for k, v in nav_counts.items() if v > 1}
+            assert duplicates_on_nav == {}, f"Duplicate API requests on navigation: {duplicates_on_nav}"
+        finally:
+            context.close()
